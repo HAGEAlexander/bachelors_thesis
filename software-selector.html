@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SoftwareSelect — AI-Assisted Business Software Selection</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+  <header>
+    <div class="logo">Software<span>Select</span></div>
+  </header>
+
+  <main>
+
+    <!-- SCREEN 1: LANDING -->
+    <div class="screen active" id="screenLanding">
+      <div class="landing-eyebrow">AI-Assisted Selection Tool</div>
+      <h1 class="landing-title">Find the right<br>business software<br><em>for your needs.</em></h1>
+      <p class="landing-desc">
+        Answer a few questions about your business. No technical knowledge required.
+        The tool identifies the best-fit software options and explains why each one
+        is or is not a good investment for you.
+      </p>
+      <div class="steps-preview">
+        <div class="step-pill"><span class="num">1</span><span class="label">Requirements</span></div>
+        <div class="step-pill"><span class="num">2</span><span class="label">Weighting</span></div>
+        <div class="step-pill"><span class="num">3</span><span class="label">Matching</span></div>
+        <div class="step-pill"><span class="num">4</span><span class="label">Justification</span></div>
+        <div class="step-pill"><span class="num">5</span><span class="label">Report</span></div>
+      </div>
+      <button class="btn-start" onclick="startChat()">Start Selection Process</button>
+    </div>
+
+    <!-- SCREEN 2: CHAT -->
+    <div class="screen" id="screenChat">
+      <div class="chat-header">
+        <div class="progress-bar">
+          <div class="progress-fill" id="progressFill" style="width:0%"></div>
+        </div>
+        <div class="progress-label" id="progressLabel">Step 1 of 5 — Requirements elicitation</div>
+      </div>
+      <div class="chat-messages" id="chatMessages"></div>
+      <div class="error-banner" id="errorBanner"></div>
+      <div class="chat-input-area">
+        <textarea class="chat-input" id="chatInput" placeholder="Type your answer here..." rows="1"
+          onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
+        <button class="btn-send" id="sendBtn" onclick="sendMessage()">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+            stroke-linecap="round" stroke-linejoin="round">
+            <line x1="22" y1="2" x2="11" y2="13"></line>
+            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- SCREEN 3: LOADING -->
+    <div class="screen" id="screenLoading">
+      <div class="loading-screen">
+        <div class="loading-spinner"></div>
+        <div class="loading-title">Analysing your requirements</div>
+        <div class="loading-sub">This takes about 15–30 seconds</div>
+        <div class="loading-steps" id="loadingSteps">
+          <div class="loading-step" id="ls1">
+            <div class="dot"></div>Identifying software categories
+          </div>
+          <div class="loading-step" id="ls2">
+            <div class="dot"></div>Finding candidate solutions
+          </div>
+          <div class="loading-step" id="ls3">
+            <div class="dot"></div>Scoring against your requirements
+          </div>
+          <div class="loading-step" id="ls4">
+            <div class="dot"></div>Generating investment justifications
+          </div>
+          <div class="loading-step" id="ls5">
+            <div class="dot"></div>Preparing your report
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SCREEN 4: RESULTS -->
+    <div class="screen" id="screenResults">
+      <div class="results-header">
+        <div class="results-eyebrow">Selection Report</div>
+        <h2 class="results-title">Your software recommendations</h2>
+        <div class="results-sub" id="resultsMeta"></div>
+      </div>
+      <div class="results-summary" id="resultsSummary"></div>
+      <div class="results-grid" id="resultsGrid"></div>
+      <button class="btn-restart" onclick="restart()">Start a new selection</button>
+    </div>
+
+  </main>
+
+  <script>
+    // ─── CONFIG — replace with your Anthropic API key ────────────────────────────
+    const API_KEY = 'KEY';
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    let conversationHistory = [];
+    let questionCount = 0;
+    const MAX_QUESTIONS = 8;
+    let collectedAnswers = [];
+    let isWaitingForResponse = false;
+
+    const SYSTEM_PROMPT = `You are SoftwareSelect, an AI assistant that helps non-technical SME managers find the right business software. Your role is to conduct a structured requirements elicitation interview, then produce a ranked software recommendation report.
+
+PHASE 1 — REQUIREMENTS ELICITATION (questions 1 to 8):
+Ask ONE question at a time. Keep questions short, plain, and jargon-free. Do not explain what you are doing. Just ask naturally.
+
+Cover these topics across the 8 questions (adapt the order naturally):
+1. What the company does and its industry
+2. How many employees / size of the team that will use the software
+3. What specific business problem or process they want the software to solve
+4. What tools or software they currently use (if any)
+5. Budget range (monthly or annual)
+6. Any must-have features or requirements
+7. Any integrations needed with existing tools
+8. Any compliance, data privacy, or language requirements
+
+After question 8, output EXACTLY this marker on its own line: [ELICITATION_COMPLETE]
+Then stop. Do not write anything else.
+
+PHASE 2 — ANALYSIS AND REPORT (triggered separately):
+You will receive all collected answers. Produce a JSON object with this exact structure:
+
+{
+  "summary": "2-3 sentence plain-language summary of what the company needs",
+  "company_profile": "brief descriptor e.g. 15-person accounting firm in Austria",
+  "recommendations": [
+    {
+      "rank": 1,
+      "name": "Software Name",
+      "tagline": "one sentence what it is",
+      "total_score": 87,
+      "criteria": [
+        {"name": "Functional Fit", "score": "<0-100 based on requirements>", "weight": "high"},
+        {"name": "Budget Match", "score": "<0-100 based on requirements>", "weight": "high"},
+        {"name": "Ease of Use", "score": "<0-100 based on requirements>", "weight": "medium"},
+        {"name": "Integration", "score": "<0-100 based on requirements>", "weight": "medium"},
+        {"name": "Support & Compliance", "score": "<0-100 based on requirements>", "weight": "low"}
+      ],
+      "justification": "2-3 sentence explanation of why this ranks here and what the investment case is",
+      "pros": ["pro 1", "pro 2", "pro 3"],
+      "cons": ["con 1", "con 2"],
+      "estimated_cost": "e.g. €25–40/user/month"
+    }
+  ]
+}
+
+Return between 3 and 5 recommendations ranked by total_score descending.
+Recommend real, existing software products appropriate to the user's domain, size, budget and requirements.
+Scores are out of 100. Justify scores based on the actual requirements given.
+Return ONLY the JSON. No markdown, no explanation, no preamble.`;
+
+    function showScreen(id) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+    }
+
+    function startChat() {
+      conversationHistory = [];
+      questionCount = 0;
+      collectedAnswers = [];
+      document.getElementById('chatMessages').innerHTML = '';
+      showScreen('screenChat');
+      sendToAPI('Hello, I would like to find the right business software for my company.');
+    }
+
+    function handleKey(e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    }
+
+    function autoResize(el) {
+      el.style.height = 'auto';
+      el.style.height = Math.min(el.scrollHeight, 140) + 'px';
+    }
+
+    function addMessage(role, text) {
+      const container = document.getElementById('chatMessages');
+      const div = document.createElement('div');
+      div.className = `msg ${role}`;
+      div.innerHTML = `
+      <div class="msg-avatar">${role === 'ai' ? 'AI' : 'You'}</div>
+      <div class="msg-content">
+        <div class="msg-bubble">${text.replace(/\n/g, '<br>')}</div>
+      </div>`;
+      container.appendChild(div);
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function showTyping() {
+      const container = document.getElementById('chatMessages');
+      const div = document.createElement('div');
+      div.className = 'msg ai';
+      div.id = 'typingIndicator';
+      div.innerHTML = `
+      <div class="msg-avatar">AI</div>
+      <div class="msg-content">
+        <div class="typing-indicator">
+          <div class="typing-dot"></div>
+          <div class="typing-dot"></div>
+          <div class="typing-dot"></div>
+        </div>
+      </div>`;
+      container.appendChild(div);
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function removeTyping() {
+      const t = document.getElementById('typingIndicator');
+      if (t) t.remove();
+    }
+
+    function updateProgress() {
+      const pct = Math.min((questionCount / MAX_QUESTIONS) * 100, 95);
+      document.getElementById('progressFill').style.width = pct + '%';
+      const steps = ['Requirements elicitation', 'Requirements weighting', 'Software matching', 'Investment justification', 'Report'];
+      const stepIdx = Math.min(Math.floor((questionCount / MAX_QUESTIONS) * 5), 4);
+      document.getElementById('progressLabel').textContent = `Step ${stepIdx + 1} of 5 — ${steps[stepIdx]}`;
+    }
+
+    async function sendMessage() {
+      if (isWaitingForResponse) return;
+      const input = document.getElementById('chatInput');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      input.style.height = 'auto';
+      addMessage('user', text);
+      collectedAnswers.push(text);
+      questionCount++;
+      updateProgress();
+      document.getElementById('sendBtn').disabled = true;
+      await sendToAPI(text);
+      document.getElementById('sendBtn').disabled = false;
+    }
+
+    async function sendToAPI(userMessage) {
+      isWaitingForResponse = true;
+      hideError();
+      conversationHistory.push({ role: 'user', content: userMessage });
+      showTyping();
+
+      try {
+        const response = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': API_KEY,
+            'anthropic-version': '2023-06-01',
+            'anthropic-dangerous-direct-browser-access': 'true'
+          },
+          body: JSON.stringify({
+            model: 'claude-sonnet-4-6',
+            max_tokens: 1000,
+            system: SYSTEM_PROMPT,
+            messages: conversationHistory
+          })
+        });
+
+        if (!response.ok) {
+          const err = await response.json();
+          throw new Error(err.error?.message || `API error ${response.status}`);
+        }
+
+        const data = await response.json();
+        const reply = data.content[0].text;
+        removeTyping();
+
+        if (reply.includes('[ELICITATION_COMPLETE]')) {
+          const visibleReply = reply.replace('[ELICITATION_COMPLETE]', '').trim();
+          if (visibleReply) addMessage('ai', visibleReply);
+          conversationHistory.push({ role: 'assistant', content: reply });
+          setTimeout(() => startAnalysis(), 800);
+        } else {
+          addMessage('ai', reply);
+          conversationHistory.push({ role: 'assistant', content: reply });
+          isWaitingForResponse = false;
+        }
+
+      } catch (err) {
+        removeTyping();
+        showError(err.message);
+        conversationHistory.pop();
+        isWaitingForResponse = false;
+      }
+    }
+
+    async function startAnalysis() {
+      showScreen('screenLoading');
+      animateLoadingSteps();
+
+      const answersText = collectedAnswers.map((a, i) => `Answer ${i + 1}: ${a}`).join('\n');
+
+      try {
+        const response = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': API_KEY,
+            'anthropic-version': '2023-06-01',
+            'anthropic-dangerous-direct-browser-access': 'true'
+          },
+          body: JSON.stringify({
+            model: 'claude-sonnet-4-6',
+            max_tokens: 4000,
+            system: SYSTEM_PROMPT,
+            messages: [
+              {
+                role: 'user',
+                content: `Here are the answers collected from the user during the requirements elicitation:\n\n${answersText}\n\nNow produce the full analysis and recommendation JSON as specified in your instructions. Return ONLY the JSON object.`
+              }
+            ]
+          })
+        });
+
+        if (!response.ok) {
+          const err = await response.json();
+          throw new Error(err.error?.message || `API error ${response.status}`);
+        }
+
+        const data = await response.json();
+        let raw = data.content[0].text.trim();
+        raw = raw.replace(/```json|```/g, '').trim();
+        const result = JSON.parse(raw);
+        showResults(result);
+
+      } catch (err) {
+        showScreen('screenChat');
+        showError('Analysis failed: ' + err.message + '. Please try again.');
+        isWaitingForResponse = false;
+      }
+    }
+
+    function animateLoadingSteps() {
+      const steps = ['ls1', 'ls2', 'ls3', 'ls4', 'ls5'];
+      steps.forEach((id, i) => {
+        const el = document.getElementById(id);
+        el.style.opacity = '0';
+        el.classList.remove('done');
+        setTimeout(() => {
+          el.style.animation = 'none';
+          el.offsetHeight;
+          el.style.animation = '';
+          el.style.animationDelay = '0s';
+          el.style.opacity = '1';
+          setTimeout(() => el.classList.add('done'), 800);
+        }, i * 2000);
+      });
+    }
+
+    function showResults(data) {
+      document.getElementById('resultsMeta').textContent = data.company_profile || '';
+      document.getElementById('resultsSummary').textContent = data.summary || '';
+
+      const grid = document.getElementById('resultsGrid');
+      grid.innerHTML = '';
+
+      data.recommendations.forEach((rec, idx) => {
+        const card = document.createElement('div');
+        card.className = `result-card rank-${rec.rank}`;
+
+        const criteriaHTML = rec.criteria.map(c => `
+        <div class="criterion">
+          <div class="criterion-name">${c.name}</div>
+          <div class="criterion-bar"><div class="criterion-fill" style="width:${c.score}%"></div></div>
+          <div class="criterion-score">${c.score}/100</div>
+        </div>`).join('');
+
+        const prosHTML = (rec.pros || []).map(p => `<span class="tag pro">${p}</span>`).join('');
+        const consHTML = (rec.cons || []).map(c => `<span class="tag con">${c}</span>`).join('');
+
+        card.innerHTML = `
+        <div class="result-card-header">
+          <div>
+            <div class="result-rank-badge">#${rec.rank} Recommendation${rec.rank === 1 ? ' — Best Match' : ''}</div>
+            <div class="result-name">${rec.name}</div>
+          </div>
+          <div class="result-score-pill">${rec.total_score}/100</div>
+        </div>
+        <div class="result-card-body">
+          <div style="font-size:0.88rem;color:var(--text-muted);margin-bottom:16px;">${rec.tagline}</div>
+          <div class="result-criteria">${criteriaHTML}</div>
+          <div class="result-justification">
+            <strong>Investment Justification</strong>
+            ${rec.justification}
+            <div style="margin-top:10px;font-size:0.82rem;">
+              <strong style="display:inline;text-transform:none;font-size:0.82rem;letter-spacing:0;">Estimated cost:</strong>
+              ${rec.estimated_cost}
+            </div>
+            <div class="result-tags">${prosHTML}${consHTML}</div>
+          </div>
+        </div>`;
+
+        grid.appendChild(card);
+        setTimeout(() => {
+          card.querySelectorAll('.criterion-fill').forEach(el => {
+            const w = el.style.width;
+            el.style.width = '0';
+            setTimeout(() => el.style.width = w, 100);
+          });
+        }, idx * 150 + 300);
+      });
+
+      showScreen('screenResults');
+      isWaitingForResponse = false;
+    }
+
+    function showError(msg) {
+      const b = document.getElementById('errorBanner');
+      b.textContent = msg;
+      b.style.display = 'block';
+    }
+
+    function hideError() {
+      document.getElementById('errorBanner').style.display = 'none';
+    }
+
+    function restart() {
+      showScreen('screenLanding');
+      document.getElementById('chatMessages').innerHTML = '';
+      conversationHistory = [];
+      questionCount = 0;
+      collectedAnswers = [];
+      isWaitingForResponse = false;
+    }
+  </script>
+</body>
+
+</html>
